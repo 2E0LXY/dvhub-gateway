@@ -38,6 +38,8 @@ func fakeMaster(t *testing.T, password string, got chan<- []byte) (*net.UDPConn,
 					continue
 				}
 				pc.WriteToUDP([]byte("RPTACK"), a)
+			case n >= 5 && string(p[:5]) == "RPTCL":
+				// close notice, not a config packet
 			case string(p[:4]) == "RPTC":
 				if n != 302 {
 					t.Errorf("RPTC length %d", n)

@@ -14,7 +14,7 @@ The repository also contains a staged, fail-closed XLXd/DVxCode integration. It 
 ## 🎯 Features
 
 ### Core Capabilities
-- **Hardware Vocoder Pool**: One or two allowlisted DV30/DV3000 services, with hardware failover and no synthetic AMBE fallback
+- **Hardware Vocoder Pool**: One or two allowlisted DV30/DV3000 services, with hardware failover and no synthetic AMBE fallback. An operator may instead list the optional open software vocoder service (`dvxcode/cmd/dvxvocoder`, same protocol) as a target; it is never used implicitly and identifies itself as software in `/api/vocoder/health`
 - **Remote DV30 Server**: Secure-overlay support for a USB DVstick 30 on another Linux machine, with hardware TX encoding and RX decoding
 - **Multi-Protocol Control**: DMR, YSF, P25, NXDN and AllStar service monitoring/control
 - **Web Interface**: Modern cyberpunk-themed dashboard with real-time traffic monitoring
