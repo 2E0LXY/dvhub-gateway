@@ -41,3 +41,13 @@ technology. Build and install on the host (`gcc -shared -fPIC` over
 `CGO_CFLAGS=-I<dir> CGO_LDFLAGS=-L<dir> go build -tags dmrvocoder ./...`.
 Policy: the gateway's "no synthetic AMBE fallback" rule needs an explicit
 decision before the gateway calls this backend.
+
+### `dvxvocoder`: software drop-in for the DV30 service
+
+`cmd/dvxvocoder` (tag `dmrvocoder`) speaks the same UDP protocol as
+`ambe-server` (0x61 encode, 0x63 decode, 0x70 health), so every gateway path
+that uses the vocoder broker (DMR, YSF, NXDN, P25 and AllStar legs) can use it
+by listing its address in `/etc/dvhub/vocoder-targets.txt`. It binds loopback or
+private addresses only, enforces a source allowlist, keeps one codec state per
+channel byte and primes the encoder so each request gets one reply (20 ms lag).
+Unit: `deploy/dvxvocoder.service`. Health reports the product as software.
