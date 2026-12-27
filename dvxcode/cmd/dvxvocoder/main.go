@@ -35,7 +35,10 @@ const (
 	opError                 = 0x7F
 )
 
-type session struct {
+// lane is one direction's codec state. The gateway's channel byte is a rolling
+// request id, not a stream id, so (like a hardware DV30) the service keeps ONE
+// encoder and ONE decoder and starts them afresh after an idle gap.
+type lane struct {
 	enc  *vocoder.Encoder
 	dec  *vocoder.Decoder
 	seen time.Time
@@ -44,42 +47,46 @@ type session struct {
 type server struct {
 	mode                             ambe.Mode
 	allow                            []*net.IPNet
-	sessions                         map[byte]*session
+	gap                              time.Duration // idle time that ends a transmission
+	encL, decL                       lane
 	started                          time.Time
 	encoded, decoded, denied, errors uint64
 	lastMs                           float64
 }
 
-func (s *server) sess(ch byte) (*session, error) {
-	x := s.sessions[ch]
-	if x == nil {
+func (s *server) encoder() (*vocoder.Encoder, error) {
+	if s.encL.enc != nil && time.Since(s.encL.seen) > s.gap {
+		s.encL.enc.Close()
+		s.encL.enc = nil
+	}
+	if s.encL.enc == nil {
 		e, err := vocoder.NewEncoder(s.mode)
 		if err != nil {
 			return nil, err
 		}
-		d, err := vocoder.NewDecoder(s.mode)
-		if err != nil {
-			e.Close()
-			return nil, err
-		}
-		// Prime the encoder: it lags its input by one frame, so feed one
-		// silent frame and every later request returns the previous frame.
+		// The encoder lags its input by one frame: feed one silent frame so
+		// every later request returns the previous frame.
 		e.Encode(make([]int16, vocoder.FrameSamples))
-		x = &session{enc: e, dec: d}
-		s.sessions[ch] = x
+		s.encL.enc = e
 	}
-	x.seen = time.Now()
-	return x, nil
+	s.encL.seen = time.Now()
+	return s.encL.enc, nil
 }
 
-func (s *server) reap(idle time.Duration) {
-	for ch, x := range s.sessions {
-		if time.Since(x.seen) > idle {
-			x.enc.Close()
-			x.dec.Close()
-			delete(s.sessions, ch)
-		}
+func (s *server) decoder() (*vocoder.Decoder, error) {
+	if s.decL.dec != nil && time.Since(s.decL.seen) > s.gap {
+		s.decL.dec.Close()
+		s.decL.dec = nil
 	}
+	if s.decL.dec == nil {
+		d, err := vocoder.NewDecoder(s.mode)
+		if err != nil {
+			return nil, err
+		}
+		s.decL.dec = d
+	}
+	s.decL.seen = time.Now()
+	return s.decL.dec, nil
 }
 
 func (s *server) allowed(ip net.IP) bool {
@@ -107,7 +114,7 @@ func (s *server) handle(p []byte, ip net.IP) []byte {
 	out, err := func() ([]byte, error) {
 		switch {
 		case p[0] == opEncode && len(p) == 322:
-			x, err := s.sess(ch)
+			enc, err := s.encoder()
 			if err != nil {
 				return nil, err
 			}
@@ -115,20 +122,20 @@ func (s *server) handle(p []byte, ip net.IP) []byte {
 			for i := range pcm {
 				pcm[i] = int16(binary.LittleEndian.Uint16(p[2+2*i:]))
 			}
-			f, ok, err := x.enc.Encode(pcm)
+			f, ok, err := enc.Encode(pcm)
 			if err != nil || !ok {
 				return nil, errOr(err, "encoder returned no frame")
 			}
 			s.encoded++
 			return append([]byte{opEncodeReply, ch}, f[:]...), nil
 		case p[0] == opDecode && len(p) == 11:
-			x, err := s.sess(ch)
+			dec, err := s.decoder()
 			if err != nil {
 				return nil, err
 			}
 			var f [9]byte
 			copy(f[:], p[2:])
-			pcm, _ := x.dec.Decode(f)
+			pcm, _ := dec.Decode(f)
 			o := make([]byte, 2+2*vocoder.FrameSamples)
 			o[0], o[1] = opDecodeReply, ch
 			for i, v := range pcm {
@@ -172,13 +179,13 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:2469", "UDP listen address (loopback or private only)")
 	allow := flag.String("allow", "127.0.0.1/32", "comma-separated CIDRs allowed to send requests")
 	mode := flag.String("mode", "dmr", "frame flavour: dmr (AMBE+2: DMR/YSF/NXDN) or dstar")
-	idle := flag.Duration("idle", 30*time.Second, "drop per-channel codec state after this much silence")
+	gap := flag.Duration("gap", 400*time.Millisecond, "idle time after which codec state restarts (a new transmission)")
 	flag.Parse()
 	if !vocoder.Available() {
 		slog.Error("built without the dmrvocoder tag")
 		os.Exit(1)
 	}
-	s := &server{mode: ambe.DMR, sessions: map[byte]*session{}, started: time.Now()}
+	s := &server{mode: ambe.DMR, gap: *gap, started: time.Now()}
 	if *mode == "dstar" {
 		s.mode = ambe.DStar
 	}
@@ -209,7 +216,6 @@ func main() {
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	go func() { <-sig; c.Close() }()
 	buf := make([]byte, 2048)
-	last := time.Now()
 	for {
 		n, ra, err := c.ReadFromUDP(buf)
 		if err != nil {
@@ -217,10 +223,6 @@ func main() {
 		}
 		if r := s.handle(buf[:n], ra.IP); r != nil {
 			c.WriteToUDP(r, ra)
-		}
-		if time.Since(last) > 10*time.Second {
-			s.reap(*idle)
-			last = time.Now()
 		}
 	}
 }
