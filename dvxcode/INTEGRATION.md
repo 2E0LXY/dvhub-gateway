@@ -21,3 +21,23 @@ hardware-AMBE policy is unchanged.
 Policy note: the gateway README states "no synthetic AMBE fallback". dvxcode
 never synthesises PCM; it re-quantises decoded MBE parameters closed-loop.
 Decide whether that meets the policy before wiring it in.
+
+## Optional PCM codec backend (`vocoder`)
+
+`vocoder/` wraps the third-party [dmr-vocoder](https://github.com/va3bpf/dmr-vocoder)
+C library (AMBE+2 and D-STAR encoder/decoder, 8 kHz PCM, 9-byte frames). It is
+**not vendored** and is compiled only with `-tags dmrvocoder`; without the tag
+it returns `ErrUnavailable` and CI is unaffected.
+
+| Path | Use |
+|---|---|
+| DMR / YSF / NXDN (all AMBE+2) | No transcode needed; re-frame only |
+| D-STAR ⇄ DMR family | `xcode` (parameter domain, no PCM) |
+| P25 IMBE, M17 Codec 2, AllStar/EchoLink PCM ⇄ AMBE+2 | `vocoder` (PCM unavoidable) |
+
+Licence: BSD-style with a no-commercial-use clause; AMBE is DVSI patented
+technology. Build and install on the host (`gcc -shared -fPIC` over
+`c/ambe/*.c` to `libambe.so`), then
+`CGO_CFLAGS=-I<dir> CGO_LDFLAGS=-L<dir> go build -tags dmrvocoder ./...`.
+Policy: the gateway's "no synthetic AMBE fallback" rule needs an explicit
+decision before the gateway calls this backend.
