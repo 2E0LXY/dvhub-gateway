@@ -1,0 +1,28 @@
+[Unit]
+Description=DVHub open vocoder (software AMBE+2 UDP service)
+After=network.target
+
+[Service]
+User=dvxvocoder
+Group=dvxvocoder
+Environment=LD_LIBRARY_PATH=/usr/local/lib/dmr-vocoder
+ExecStart=/usr/local/bin/dvxvocoder -listen 127.0.0.1:2469 -allow 127.0.0.1/32 -mode dmr
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
